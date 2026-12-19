@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CareGuard AI — Healthcare Policy RAG &amp; HITL Console</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; background: #f8fafc; color: #0f172a; padding: 24px; line-height: 1.5; }
+    .container { max-width: 1060px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1; padding-bottom: 12px; margin-bottom: 18px; flex-wrap: wrap; gap: 10px; }
+    h1 { font-size: 1.45rem; }
+    .sub { color: #475569; font-size: 0.9rem; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; }
+    .label { font-size: 0.78rem; color: #64748b; text-transform: uppercase; }
+    .val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+    textarea { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; margin-top: 8px; font-size: 0.92rem; }
+    button { background: #c2410c; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; cursor: pointer; margin-top: 10px; }
+    button.approve { background: #15803d; margin-top: 0; padding: 4px 8px; font-size: 0.8rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    .badge { padding: 2px 7px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
+    .PENDING_REVIEW { background: #fef3c7; color: #b45309; }
+    .AUTO_CLEARED, .APPROVED_BY_CLINICIAN { background: #dcfce7; color: #15803d; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>CareGuard AI</h1>
+        <div class="sub">Healthcare Policy RAG + PHI Guardrails + Human-in-the-Loop (HITL) Evaluation Console</div>
+      </div>
+      <a href="/docs" target="_blank" style="color:#c2410c; font-weight:600; text-decoration:none;">OpenAPI Docs &rarr;</a>
+    </header>
+
+    <div class="cards">
+      <div class="card"><div class="label">RAG Recall@2</div><div class="val" id="recallVal">--</div></div>
+      <div class="card"><div class="label">HITL Guardrail Accuracy</div><div class="val" id="hitlVal">--</div></div>
+      <div class="card"><div class="label">PHI Redaction Accuracy</div><div class="val" id="phiVal">--</div></div>
+      <div class="card"><div class="label">Agent p95 Latency</div><div class="val" id="latVal">--</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="font-size:1.05rem;">Ask Clinical / Payer Policy Agent</h2>
+      <textarea id="queryBox" rows="3" placeholder="e.g. Member MBR-994821 with SSN 123-45-6789 asks if urgent lumbar MRI with cauda equina symptoms needs 6 weeks conservative therapy?"></textarea>
+      <button onclick="askAgent()">Run Guardrailed LangGraph RAG</button>
+    </div>
+
+    <div class="card">
+      <h2 style="font-size:1.05rem;">Observability &amp; Human-in-the-Loop Audit Queue</h2>
+      <table>
+        <thead>
+          <tr><th>Sanitized Query</th><th>Grounded Answer &amp; Citations</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function loadMetrics() {
+      const res = await fetch('/api/eval-metrics');
+      const m = await res.json();
+      document.getElementById('recallVal').textContent = `${(m.recall_at_2 * 100).toFixed(1)}%`;
+      document.getElementById('hitlVal').textContent = `${(m.hitl_accuracy * 100).toFixed(1)}%`;
+      document.getElementById('phiVal').textContent = `${(m.phi_redaction_accuracy * 100).toFixed(1)}%`;
+      document.getElementById('latVal').textContent = `${m.p95_latency_ms} ms`;
+    }
+
+    async function loadAudit() {
+      const res = await fetch('/api/audit-logs');
+      const rows = await res.json();
+      document.getElementById('auditBody').innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.sanitized_query}<br/><small style="color:#64748b;">PHI masked: ${r.phi_redactions}</small></td>
+          <td>${r.answer}<br/><small style="color:#64748b;">Citations: ${r.citations.join(', ')}</small></td>
+          <td><span class="badge ${r.hitl_status}">${r.hitl_status}</span></td>
+          <td>${r.hitl_status === 'PENDING_REVIEW' ? `<button class="approve" onclick="approve(${r.id})">Approve</button>` : 'Verified'}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function askAgent() {
+      const q = document.getElementById('queryBox').value.trim();
+      if (q.length < 5) return;
+      await fetch('/api/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q })
+      });
+      document.getElementById('queryBox').value = '';
+      await loadAudit();
+    }
+
+    async function approve(id) {
+      await fetch(`/api/hitl/${id}/approve`, { method: 'POST' });
+      await loadAudit();
+    }
+
+    loadMetrics();
+    loadAudit();
+  </script>
+</body>
+</html>
